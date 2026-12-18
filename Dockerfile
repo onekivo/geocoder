@@ -3,12 +3,13 @@
 # The open-geocode source to build: a repository and a commit in it. Both are
 # pinned here and nowhere else: build.yml reads them from this file, so a
 # scheduled build rebuilds the same code with fresh map data instead of
-# following upstream main. The fork carries the `lang` parameter
-# (open-geocode-rs/open-geocode#196). The commit is also the fork's tag
-# `kivo-lang-1`, so a force-push to the PR branch cannot orphan it. Point both
-# back at upstream once the PR is merged.
+# following upstream main. The fork is upstream main of 2026-12-16 plus one
+# commit that answers an address's street in the asked `lang`
+# (open-geocode-rs/open-geocode#298); upstream's `lang` translates only areas.
+# The commit is also the fork's tag `kivo-street-lang-1`, so a force-push to
+# the branch cannot orphan it. Point both back at upstream once #298 lands.
 ARG OPEN_GEOCODE_REPO=https://github.com/boredland/open-geocode.git
-ARG OPEN_GEOCODE_REF=6ef1fe26399597b9716d6bf7ee7171c6ad1f1eec
+ARG OPEN_GEOCODE_REF=dc620b69dcde9f220ebb4bae3847811c69c24e4f
 
 # --- open-geocode binary ------------------------------------------------------
 # Debian 13 like the runtime, so the glibc it links against matches.
@@ -103,16 +104,14 @@ RUN fetch-extract lithuania
 # RUN, so this stage's only layer is the finished pack. `pack build` also writes
 # an audit/ folder next to the pack: every OSM object it skipped (2.9 GB for ten
 # countries) and a build report. `serve` never reads it, so the RUN prints the
-# report into the build log and deletes the folder.
+# report into the build log and deletes the folder. `pack places` builds the
+# place table ahead of time, which `serve` would otherwise build on every
+# container start.
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS pack
 # Buffers only; the build's own index of objects comes on top (7.3 GB peak for
 # ten countries with 8192). The runner has 16 GB, so past this budget the build
 # spills to scratch on disk instead.
 ARG PACK_MEMORY_MB=6144
-# Languages whose `name:<lang>` the pack keeps, so a request's `lang` can
-# answer in them. Spain's tax register writes Spanish street names, where the
-# map's own street name is Valencian or Catalan in part of the country.
-ARG PACK_LANGUAGES=es
 COPY --from=builder /src/target/release/open-geocode /usr/local/bin/open-geocode
 RUN --mount=type=bind,from=pbf-germany,source=/pbf,target=/in/de \
     --mount=type=bind,from=pbf-spain,source=/pbf,target=/in/es \
@@ -150,10 +149,10 @@ RUN --mount=type=bind,from=pbf-germany,source=/pbf,target=/in/de \
     open-geocode pack build ${inputs} \
       --pack /packs/pack \
       --scratch-dir /scratch \
-      --memory-budget-mb "${PACK_MEMORY_MB}" \
-      --lang "${PACK_LANGUAGES}"; \
+      --memory-budget-mb "${PACK_MEMORY_MB}"; \
     rm -rf /scratch; \
     open-geocode pack verify --pack /packs/pack; \
+    open-geocode pack places --pack /packs/pack; \
     cat /packs/pack/generations/*/audit/build-report.json | head -c 2000; echo; \
     rm -rf /packs/pack/generations/*/audit
 

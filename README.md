@@ -61,7 +61,7 @@ The container exposes open-geocode's HTTP API on port `8080`:
 
 ### Language
 
-`lang=<tag>` returns a street's or an area's `name:<tag>` from OpenStreetMap where it has one, and the local name where it has not. The image is built with `es` (`PACK_LANGUAGES`); another tag is a `400` that names the languages the pack holds. An address's street is the translation of the nearest street of the same name, so a street elsewhere with that name never lends its own.
+`lang=<tag>` returns a street's or an area's `name:<tag>` from OpenStreetMap where it has one, and the local name where it has not. It takes up to 20 comma-separated languages: the first names the result, the others come back under `translations`. The pack keeps every language OSM has. An address's street is the translation of the nearest street within 500 m of the same name, so a street elsewhere with that name never lends its own; upstream open-geocode translates only areas, which is why the image builds from a fork (see Build).
 
 ```bash
 curl "http://localhost:8080/geocode?q=Almirante+Cadarso+26,+46005+Valencia&layer=address&limit=1&lang=es"
@@ -74,15 +74,16 @@ Every feature returned by `/geocode` includes `properties.accuracy`:
 - `rooftop`: Address exists at an exact building/cadastral point in the map data.
 - `interpolated`: Address estimated along a numbered street way (flag as unconfirmed if strict cadastral match is required).
 - `street`: Street match without verified house number.
-- `place` / `centroid`: Locality, district, or administrative area fallback.
+- `centroid`: The centre of a mapped outline, such as a building or an area.
+- `approximate`: A centre taken from a single point rather than an outline.
 
 ## Build
 
 Everything happens inside `docker build`:
 
-1. `builder` compiles `open-geocode` from `OPEN_GEOCODE_REPO` at `OPEN_GEOCODE_REF`. Both are pinned in the `Dockerfile`; `build.yml` reads the commit from there, so the monthly build refreshes the map and never the code. The pin is a fork carrying the `lang` parameter ([open-geocode-rs/open-geocode#196](https://github.com/open-geocode-rs/open-geocode/pull/196)) until it is merged upstream.
+1. `builder` compiles `open-geocode` from `OPEN_GEOCODE_REPO` at `OPEN_GEOCODE_REF`. Both are pinned in the `Dockerfile`; `build.yml` reads the commit from there, so the monthly build refreshes the map and never the code. The pin is a fork of upstream main with one commit that translates an address's street with `lang` ([open-geocode-rs/open-geocode#298](https://github.com/open-geocode-rs/open-geocode/issues/298)), tagged `kivo-street-lang-1`, until that lands upstream.
 2. One `pbf-<country>` stage per extract downloads it from Geofabrik and checks its published MD5 (`scripts/fetch-extract.sh`). BuildKit runs them in parallel.
-3. `pack` bind-mounts every extract and builds the pack; its scratch files and the build's `audit/` folder (every skipped OSM object, 2.9 GB for ten countries) are deleted in the same `RUN`, so the stage keeps only the pack. `open-geocode pack verify` checks it, and the build report is printed into the build log.
+3. `pack` bind-mounts every extract and builds the pack; its scratch files and the build's `audit/` folder (every skipped OSM object, 2.9 GB for ten countries) are deleted in the same `RUN`, so the stage keeps only the pack. `open-geocode pack verify` checks it, `open-geocode pack places` builds its place table so the server does not on every start, and the build report is printed into the build log.
 4. The distroless runtime copies the binary and the pack. No extract or scratch file reaches the final image.
 
 ```bash
